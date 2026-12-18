@@ -35,7 +35,7 @@ function VirtualRoom({ variant = 'hero', onReady }: { variant?: SceneKind; onRea
     scene.add(ambient)
     const key = new THREE.DirectionalLight(0xffe1c5, 3.2)
     key.position.set(-3, 6, 5); key.castShadow = true; key.shadow.mapSize.set(512, 512); scene.add(key)
-    const violet = new THREE.PointLight(0x8772ff, 17, 7, 2)
+    const violet = new THREE.PointLight(0x8772ff, variant === 'survey' ? 4 : 17, 7, 2)
     violet.position.set(0, 2.2, -1); scene.add(violet)
 
     const meshes: THREE.Mesh[] = []
@@ -163,24 +163,28 @@ function VirtualRoom({ variant = 'hero', onReady }: { variant?: SceneKind; onRea
       pulse.userData.path = arcCurve
       const floor = add(scene, new THREE.CircleGeometry(2.72, 64), mat(0x171722, .95), [0, -1.18, 0], false); floor.rotation.x = -Math.PI / 2
     } else {
-      camera.position.set(2.8, 1.6, 6.5); camera.lookAt(0, 0, 0)
-      // A tactile, sculptural conversation: overlapping message forms, not a fake app screen.
-      const conversation = new THREE.Group(); scene.add(conversation); groups.push(conversation)
-      const bubbleMatA = mat(0x625779, .48), bubbleMatB = mat(0x39465a, .48)
-      const bubble = (w: number, h: number, color: THREE.Material, x: number, y: number, z: number, angle: number) => {
-        const item = new THREE.Group(); item.position.set(x, y, z); item.rotation.z = angle; conversation.add(item)
-        box(item, [w, h, .22], .13, color, [0, 0, 0])
-        // Rounded reply tail, built as a small beveled diamond.
-        const tail = new THREE.Mesh(new RoundedBoxGeometry(.26, .22, .2, 3, .07), color); tail.position.set(-w * .3, -h * .44, 0); tail.rotation.z = -.48; tail.castShadow = true; item.add(tail); meshes.push(tail)
-        for (let i = 0; i < 3; i += 1) {
-          const line = new THREE.Mesh(new RoundedBoxGeometry(w * (i === 0 ? .54 : .68), .035, .025, 3, .017), new THREE.MeshBasicMaterial({ color: 0xf0ebff, transparent: true, opacity: i === 0 ? .68 : .32 }))
-          line.position.set(-w * .055, .22 - i * .14, .126); item.add(line); meshes.push(line)
-        }
-        const mark = new THREE.Mesh(new THREE.SphereGeometry(.055, 14, 10), new THREE.MeshBasicMaterial({ color: 0xd7caff })); mark.position.set(-w * .31, h * .25, .13); item.add(mark); meshes.push(mark)
+      camera.position.set(1.1, 1.25, 8.4); camera.lookAt(0, 0, 0)
+      const messageTexture = (width: number, height: number) => {
+        const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = '#f6f5f2'; ctx.fillRect(0, 0, width, height)
+        const mobile = height > width
+        const bubbleW = width * (mobile ? .78 : .64), bubbleH = height * (mobile ? .2 : .3)
+        const x = (width - bubbleW) / 2, y = (height - bubbleH) / 2
+        ctx.fillStyle = '#e7e1f2'; ctx.beginPath(); ctx.roundRect(x, y, bubbleW, bubbleH, Math.min(30, bubbleH * .28)); ctx.fill()
+        ctx.fillStyle = '#292633'; ctx.font = `500 ${Math.round(height * (mobile ? .055 : .11))}px Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+        ctx.fillText('Movie night?', width / 2, height / 2)
+        const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace
+        return new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
       }
-      bubble(1.7, 1.12, bubbleMatA, -.62, .48, -.15, -.1)
-      bubble(1.44, .94, bubbleMatB, .74, -.38, .38, .1)
-      const floor = add(scene, new THREE.CircleGeometry(2.15, 64), mat(0x171722, .95), [0, -1.36, 0], false); floor.rotation.x = -Math.PI / 2
+      const devices = new THREE.Group(); scene.add(devices); groups.push(devices)
+      const web = new THREE.Group(); web.position.set(-.48, .1, 0); web.rotation.y = -.035; devices.add(web)
+      box(web, [3.5, 2.35, .14], .12, mat(0x292832, .32, .34), [0, 0, 0])
+      add(web, new THREE.PlaneGeometry(3.34, 2.19), messageTexture(1000, 650), [0, 0, .076], false)
+
+      const phone = new THREE.Group(); phone.position.set(1.66, -.28, .32); phone.rotation.set(.025, -.1, -.055); devices.add(phone)
+      box(phone, [1.08, 2.02, .13], .17, mat(0x292832, .28, .38), [0, 0, 0])
+      add(phone, new THREE.PlaneGeometry(.96, 1.9), messageTexture(480, 950), [0, 0, .068], false)
     }
 
     const fit = () => {
@@ -195,19 +199,28 @@ function VirtualRoom({ variant = 'hero', onReady }: { variant?: SceneKind; onRea
       renderer.setSize(width, height, false); camera.aspect = aspect; camera.updateProjectionMatrix(); renderer.render(scene, camera)
     }
     let frame = 0, active = false, settling = false, isVisible = false, pointerX = 0, pointerY = 0, elapsed = 0
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const hasIdleMotion = (variant === 'idea' || variant === 'survey') && !prefersReducedMotion
     const animate = () => {
       frame = 0
-      if (!active && !settling) return
+      if (!isVisible && !active && !settling) return
       elapsed += .016
-      groups.forEach((group) => {
-        group.rotation.y += (pointerX * .16 - group.rotation.y) * .045
-        group.rotation.x += (pointerY * .09 - group.rotation.x) * .045
+      let stillTurning = false
+      groups.forEach((group, index) => {
+        if (group.userData.idleBaseY === undefined) group.userData.idleBaseY = group.position.y
+        const phase = elapsed * .52 + index * .8
+        const idleActive = hasIdleMotion && isVisible
+        const targetY = pointerX * .16 + (idleActive ? Math.sin(phase) * .035 : 0)
+        const targetX = pointerY * .09 + (idleActive ? Math.sin(phase * .7) * .012 : 0)
+        group.rotation.y += (targetY - group.rotation.y) * .035
+        group.rotation.x += (targetX - group.rotation.x) * .035
+        if (idleActive) group.position.y = (group.userData.idleBaseY as number) + Math.sin(phase * .8) * .025
+        if (Math.abs(targetY - group.rotation.y) + Math.abs(targetX - group.rotation.x) > .001) stillTurning = true
       })
       const pulse = meshes.find((mesh) => mesh.userData.path)
       if (pulse) pulse.position.copy((pulse.userData.path as THREE.CatmullRomCurve3).getPoint((elapsed * .12) % 1))
       renderer.render(scene, camera)
-      const stillTurning = groups.some((group) => Math.abs(pointerX * .16 - group.rotation.y) + Math.abs(pointerY * .09 - group.rotation.x) > .001)
-      if ((variant === 'idea' && active) || stillTurning) frame = requestAnimationFrame(animate)
+      if ((hasIdleMotion && isVisible) || (variant === 'idea' && active) || stillTurning) frame = requestAnimationFrame(animate)
       else settling = false
     }
     const wake = () => { if (!frame) frame = requestAnimationFrame(animate) }
@@ -226,7 +239,7 @@ function VirtualRoom({ variant = 'hero', onReady }: { variant?: SceneKind; onRea
     }
     const onLeave = () => { active = false; settling = true; pointerX = 0; pointerY = 0; wake() }
     const resizeObserver = new ResizeObserver(fit); resizeObserver.observe(host)
-    const visibilityObserver = new IntersectionObserver(([entry]) => { isVisible = entry.isIntersecting })
+    const visibilityObserver = new IntersectionObserver(([entry]) => { isVisible = entry.isIntersecting; if (isVisible && hasIdleMotion) wake() })
     visibilityObserver.observe(host)
     const pointerTarget: Document | HTMLDivElement = variant === 'hero' ? document : host
     pointerTarget.addEventListener('pointermove', onMove as EventListener)
